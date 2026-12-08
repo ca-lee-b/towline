@@ -1,0 +1,27 @@
+{
+  "name": "codex-vite-e2b",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "vite",
+    "build": "vite build",
+    "predev": "GOOS=linux GOARCH=amd64 CGO_ENABLED=0 go build -o .towline ../../cmd/towline"
+  },
+  "dependencies": {
+    "@tailwindcss/typography": "^0.5.20",
+    "@tailwindcss/vite": "^4",
+    "class-variance-authority": "^0.7.1",
+    "clsx": "^2.1.1",
+    "e2b": "^2",
+    "lucide-react": "^0.577.0",
+    "radix-ui": "^1.8.4",
+    "react": "^19",
+    "react-dom": "^19",
+    "react-markdown": "^10.1.0",
+    "remark-gfm": "^4.0.1",
+    "tailwind-merge": "^3.7.3",
+    "tailwindcss": "^4",
+    "vite": "^7",
+    "ws": "^8"
+  }
+}
