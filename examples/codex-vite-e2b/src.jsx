@@ -2,7 +2,6 @@ import React, { useEffect, useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
 import {
   ArrowUp,
-  X,
   GitPullRequest,
   KeyRound,
   LoaderCircle,
@@ -14,7 +13,50 @@ import { Input } from "./ui/input";
 import { Textarea } from "./ui/textarea";
 import Markdown from "react-markdown";
 import remarkGfm from "remark-gfm";
+import {
+  Select,
+  SelectTrigger,
+  SelectValue,
+  SelectContent,
+  SelectItem,
+} from "./ui/select";
+import {
+  Accordion,
+  AccordionItem,
+  AccordionTrigger,
+  AccordionContent,
+} from "./ui/accordion";
+import { Label } from "./ui/label";
+import { Sheet, SheetTrigger, SheetContent, SheetTitle } from "./ui/sheet";
 import "./style.css";
+
+function Changes({ patch }) {
+  if (!patch)
+    return <p className="text-sm text-neutral-600">No changes yet.</p>;
+  const files = patch
+    .split(/^(?=diff --git )/m)
+    .filter(Boolean)
+    .map((file) => {
+      const lines = file.split("\n");
+      return { name: lines[0], body: lines.slice(1).join("\n") };
+    });
+  return (
+    <Accordion type="multiple" defaultValue={files.map((f) => f.name)}>
+      {files.map((file) => (
+        <AccordionItem key={file.name} value={file.name}>
+          <AccordionTrigger className="break-all font-mono">
+            {file.name}
+          </AccordionTrigger>
+          <AccordionContent>
+            <pre className="overflow-x-auto bg-neutral-50 p-3 text-xs">
+              {file.body}
+            </pre>
+          </AccordionContent>
+        </AccordionItem>
+      ))}
+    </Accordion>
+  );
+}
 
 function App() {
   const socket = useRef(),
@@ -29,8 +71,7 @@ function App() {
   const [models, setModels] = useState([]),
     [model, setModel] = useState(""),
     [changing, setChanging] = useState(false);
-  const [patch, setPatch] = useState(""),
-    [show, setShow] = useState(false);
+  const [patch, setPatch] = useState("");
   useEffect(() => {
     bottom.current?.scrollIntoView({ block: "nearest" });
   }, [rows, busy]);
@@ -111,7 +152,6 @@ function App() {
     };
     setPatch("");
     update([]);
-    setShow(false);
     setModel("");
     setModels([]);
     pending.current.clear();
@@ -151,10 +191,16 @@ function App() {
             ["e2b", "E2B API key"],
             ["codex", "OpenAI API key"],
           ].map(([name, label]) => (
-            <label className="grid gap-2 text-sm font-medium" key={name}>
-              {label}
-              <Input required name={name} type="password" autoComplete="off" />
-            </label>
+            <div className="grid gap-2" key={name}>
+              <Label htmlFor={name}>{label}</Label>
+              <Input
+                id={name}
+                required
+                name={name}
+                type="password"
+                autoComplete="off"
+              />
+            </div>
           ))}
           <Button disabled={stage === "connecting"}>
             {stage === "connecting" ? (
@@ -229,36 +275,51 @@ function App() {
                 }}
               />
               <div className="mt-2 flex items-center justify-between">
-                <select
-                  aria-label="Model"
-                  className="max-w-3/4 rounded px-2 py-1 text-sm"
-                  value={model}
+                <Select
+                  value={model || "default-model"}
                   disabled={!!busy || changing}
-                  onChange={(e) => {
+                  onValueChange={(value) => {
                     setChanging(true);
                     command("set_model_settings", {
-                      model: e.target.value || null,
+                      model: value === "default-model" ? null : value,
                     });
                   }}
                 >
-                  <option value="">Default model</option>
-                  {models.map((m) => (
-                    <option key={m.id} value={m.id}>
-                      {m.name}
-                    </option>
-                  ))}
-                </select>
-                <Button
-                  type="button"
-                  variant="outline"
-                  className="ml-auto mr-2 md:hidden"
-                  aria-expanded={show}
-                  aria-controls="changes"
-                  onClick={() => setShow(true)}
-                >
-                  <GitPullRequest />
-                  Changes
-                </Button>
+                  <SelectTrigger
+                    aria-label="Model"
+                    className="min-w-0 max-w-1/2"
+                  >
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value="default-model">Default model</SelectItem>
+                    {models.map((m) => (
+                      <SelectItem key={m.id} value={m.id}>
+                        {m.name}
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+                <Sheet>
+                  <SheetTrigger asChild>
+                    <Button
+                      type="button"
+                      variant="outline"
+                      className="ml-auto mr-2 md:hidden"
+                    >
+                      <GitPullRequest />
+                      Changes
+                    </Button>
+                  </SheetTrigger>
+                  <SheetContent
+                    side="right"
+                    aria-describedby={undefined}
+                    className="overflow-y-auto p-5"
+                  >
+                    <SheetTitle>Changes</SheetTitle>
+                    <Changes patch={patch} />
+                  </SheetContent>
+                </Sheet>
                 {busy ? (
                   <Button
                     type="button"
@@ -280,46 +341,11 @@ function App() {
             </form>
           </main>
           <aside
-            id="changes"
             aria-label="Workspace changes"
-            className={`absolute inset-y-0 right-0 z-10 w-[min(90vw,26rem)] shrink-0 overflow-auto border-l border-neutral-200 bg-white p-5 md:static md:block md:w-1/3 md:max-w-lg ${show ? "block" : "hidden"}`}
+            className="hidden w-1/3 max-w-lg shrink-0 overflow-auto border-l border-neutral-200 p-5 md:block"
           >
-            <Button
-              type="button"
-              variant="outline"
-              aria-label="Close changes"
-              className="float-right md:hidden"
-              onClick={() => setShow(false)}
-            >
-              <X />
-            </Button>
-            <h2 className="mb-5 text-base font-semibold">Changes</h2>
-            {patch ? (
-              patch
-                .split(/^(?=diff --git )/m)
-                .filter(Boolean)
-                .map((file, i) => (
-                  <details
-                    open
-                    key={i}
-                    className="mb-3 rounded-lg border border-neutral-200 bg-white"
-                  >
-                    <summary className="cursor-pointer p-3 font-mono text-sm">
-                      {file.split("\n")[0]}
-                    </summary>
-                    <pre className="overflow-auto border-t border-neutral-200 p-3 text-xs">
-                      {file
-                        .split("\n")
-                        .slice(1)
-                        .map((line, i) => (
-                          <div key={i}>{line || " "}</div>
-                        ))}
-                    </pre>
-                  </details>
-                ))
-            ) : (
-              <p>No changes yet.</p>
-            )}
+            <h2 className="mb-5 font-semibold">Changes</h2>
+            <Changes patch={patch} />
           </aside>
         </div>
       )}

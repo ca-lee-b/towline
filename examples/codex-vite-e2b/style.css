@@ -5,6 +5,10 @@
   --color-primary-foreground: white;
   --color-input: #d4d4d4;
   --color-background: white;
+  --color-popover: white;
+  --color-popover-foreground: black;
+  --color-accent-foreground: black;
+  --color-border: #e5e5e5;
   --color-ring: #737373;
   --color-accent: #f5f5f5;
   --color-muted-foreground: #525252;
