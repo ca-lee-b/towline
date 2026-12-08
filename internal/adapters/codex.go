@@ -1,4 +1,4 @@
-package towline
+package adapters
 
 import (
 	"encoding/json"
@@ -17,7 +17,7 @@ type codexFrame struct {
 	} `json:"error"`
 }
 type codexAdapter struct {
-	*agentIO
+	*IO
 	thread, turn, completed     string
 	stopping                    bool
 	pending                     map[string]bool
@@ -26,33 +26,33 @@ type codexAdapter struct {
 	modelEfforts                map[string]string
 }
 
-func newCodexAdapter(pipes *agentIO) (adapter, []string, error) {
-	return &codexAdapter{agentIO: pipes, pending: make(map[string]bool)}, []string{"app-server", "--listen", "stdio://"}, nil
+func newCodexAdapter(pipes *IO) (Adapter, []string, error) {
+	return &codexAdapter{IO: pipes, pending: make(map[string]bool)}, []string{"app-server", "--listen", "stdio://"}, nil
 }
 
-func (*codexAdapter) operations() []string {
+func (*codexAdapter) Operations() []string {
 	return []string{"send", "steer", "interrupt", "respond", "list_models", "get_model_settings", "set_model_settings"}
 }
-func (s *codexAdapter) event(in incoming) error { _, err := s.decode(in); return err }
+func (s *codexAdapter) Event(in Frame) error { _, err := s.decode(in); return err }
 
 // waits for the next Codex frame or session cancellation
 func (s *codexAdapter) receive() (codexFrame, error) {
 	select {
-	case <-s.ctx.Done():
-		return codexFrame{}, s.ctx.Err()
-	case in := <-s.stdout:
+	case <-s.Context.Done():
+		return codexFrame{}, s.Context.Err()
+	case in := <-s.Frames:
 		return s.decode(in)
 	}
 }
 
 // parses a Codex frame, logs events, and tracks active turns and pending requests
-func (s *codexAdapter) decode(in incoming) (codexFrame, error) {
+func (s *codexAdapter) decode(in Frame) (codexFrame, error) {
 	var f codexFrame
-	if in.err != nil {
-		return f, in.err
+	if in.Err != nil {
+		return f, in.Err
 	}
 
-	if err := json.Unmarshal(in.raw, &f); err != nil {
+	if err := json.Unmarshal(in.Raw, &f); err != nil {
 		return f, err
 	}
 
@@ -60,7 +60,7 @@ func (s *codexAdapter) decode(in incoming) (codexFrame, error) {
 		return f, nil
 	}
 
-	if err := s.log.append(in.raw); err != nil {
+	if err := s.AppendEvent(in.Raw); err != nil {
 		return f, err
 	}
 
@@ -127,7 +127,7 @@ func (s *codexAdapter) call(method string, params object) (json.RawMessage, erro
 }
 
 // executes one endpoint command against the current session
-func (s *codexAdapter) handle(c command) (any, error) {
+func (s *codexAdapter) Handle(c Command) (any, error) {
 	switch c.Op {
 	case "list_models":
 		models, _, err := s.listModels()
@@ -229,7 +229,7 @@ func (s *codexAdapter) handle(c command) (any, error) {
 }
 
 // initializes the Codex protocol and processes commands and events in order
-func (s *codexAdapter) initialize() error {
+func (s *codexAdapter) Initialize() error {
 	if _, err := s.call("initialize", object{"clientInfo": object{"name": "towline", "version": "1"}, "capabilities": object{"experimentalApi": true}}); err != nil {
 		return err
 	}
@@ -281,7 +281,7 @@ func (s *codexAdapter) listModels() ([]modelOption, string, error) {
 	}
 }
 
-func (s *codexAdapter) setModelSettings(c command) (modelSettings, error) {
+func (s *codexAdapter) setModelSettings(c Command) (modelSettings, error) {
 	if s.stopping {
 		return s.settings, errors.New("stopping")
 	}

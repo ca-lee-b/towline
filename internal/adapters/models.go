@@ -1,4 +1,4 @@
-package towline
+package adapters
 
 import (
 	"encoding/json"
@@ -19,7 +19,7 @@ type modelSettings struct {
 	Effort *string `json:"effort"`
 }
 
-func (c command) modelSettings(current modelSettings) (modelSettings, error) {
+func (c Command) modelSettings(current modelSettings) (modelSettings, error) {
 	if c.Model == nil && c.Effort == nil {
 		return current, errors.New("model or effort required")
 	}
