@@ -5,21 +5,13 @@ import (
 	"crypto/sha256"
 	"encoding/json"
 	"io"
+
+	"github.com/ca-lee-b/towline/internal/adapters"
 )
 
 type object = map[string]any
 
-type command struct {
-	ID        string          `json:"id"`
-	Op        string          `json:"op"`
-	Text      string          `json:"text"`
-	TurnID    string          `json:"turnId"`
-	RequestID json.RawMessage `json:"requestId"`
-	Result    json.RawMessage `json:"result,omitempty"`
-	Model     json.RawMessage `json:"model,omitempty"`
-	Effort    json.RawMessage `json:"effort,omitempty"`
-	From      int             `json:"from"`
-}
+type command = adapters.Command
 
 type commandReply struct {
 	ID     string  `json:"id"`
@@ -45,39 +37,10 @@ type request struct {
 	command
 	reply chan commandReply
 }
-type incoming struct {
-	raw json.RawMessage
-	err error
-}
-
-// The session loop serializes controller commands and provider events.
-type adapter interface {
-	initialize() error
-	handle(command) (any, error)
-	event(incoming) error
-	operations() []string
-}
-
-type agentIO struct {
-	ctx    context.Context
-	stdin  *json.Encoder
-	stdout <-chan incoming
-	log    *journal
-	fatal  error
-}
-
 type session struct {
-	*agentIO
-	adapter
+	pipes    *adapters.IO
+	adapter  adapters.Adapter
 	outcomes map[string]commandOutcome
-}
-
-func (s *agentIO) write(v object) error {
-	if err := s.stdin.Encode(v); err != nil {
-		s.fatal = err
-		return err
-	}
-	return nil
 }
 
 // The session records the outcome before attempting reply delivery.
@@ -98,9 +61,9 @@ func (s *session) execute(c command) commandReply {
 		}
 	}
 	if c.Op == "capabilities" {
-		return successReply(c.ID, object{"operations": s.operations()})
+		return successReply(c.ID, object{"operations": s.adapter.Operations()})
 	}
-	result, err := s.handle(c)
+	result, err := s.adapter.Handle(c)
 	reply := successReply(c.ID, result)
 	if err != nil {
 		reply = errorReply(c.ID, err.Error())
@@ -115,35 +78,35 @@ func (s *session) execute(c command) commandReply {
 }
 
 func (s *session) run(commands <-chan request) error {
-	if err := s.initialize(); err != nil {
+	if err := s.adapter.Initialize(); err != nil {
 		return err
 	}
 
 	for {
 		select {
-		case <-s.ctx.Done():
-			return s.ctx.Err()
-		case in := <-s.stdout:
-			if err := s.event(in); err != nil {
+		case <-s.pipes.Context.Done():
+			return s.pipes.Context.Err()
+		case in := <-s.pipes.Frames:
+			if err := s.adapter.Event(in); err != nil {
 				return err
 			}
 		case req := <-commands:
 			req.reply <- s.execute(req.command)
-			if s.fatal != nil {
-				return s.fatal
+			if err := s.pipes.Err(); err != nil {
+				return err
 			}
 		}
 	}
 }
 
 // reads JSON messages from agent stdout and passes them to the session
-func readAgent(ctx context.Context, r io.Reader, out chan<- incoming) {
+func readAgent(ctx context.Context, r io.Reader, out chan<- adapters.Frame) {
 	dec := json.NewDecoder(r)
 	for {
 		var raw json.RawMessage
 		err := dec.Decode(&raw)
 		select {
-		case out <- incoming{raw, err}:
+		case out <- adapters.Frame{Raw: raw, Err: err}:
 		case <-ctx.Done():
 			return
 		}

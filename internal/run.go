@@ -9,6 +9,8 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
+
+	"github.com/ca-lee-b/towline/internal/adapters"
 )
 
 type Config struct{ URL, Token, Agent, Claude, Codex, Dir string }
@@ -36,23 +38,14 @@ func run(parent context.Context, c Config, store string) error {
 	if name == "" {
 		name = "codex"
 	}
-	pipes := &agentIO{}
-	var agent adapter
-	var binary string
-	var args []string
-
-	switch name {
-	case "claude":
-		binary = c.Claude
-		agent, args, err = newClaudeAdapter(pipes)
-	case "codex":
-		binary = c.Codex
-		agent, args, err = newCodexAdapter(pipes)
-	default:
-		return fmt.Errorf("unknown agent %q (choose claude or codex)", name)
-	}
+	pipes := &adapters.IO{}
+	agent, args, err := adapters.New(name, pipes)
 	if err != nil {
 		return err
+	}
+	binary := c.Codex
+	if name == "claude" {
+		binary = c.Claude
 	}
 	if binary == "" {
 		binary = name
@@ -99,7 +92,7 @@ func run(parent context.Context, c Config, store string) error {
 		return err
 	}
 
-	frames := make(chan incoming)
+	frames := make(chan adapters.Frame)
 	go readAgent(ctx, stdout, frames)
 
 	commands := make(chan request)
@@ -109,8 +102,11 @@ func run(parent context.Context, c Config, store string) error {
 		connect(ctx, c, j, commands)
 	}()
 
-	pipes.ctx, pipes.stdin, pipes.stdout, pipes.log = ctx, json.NewEncoder(stdin), frames, j
-	s := session{agentIO: pipes, adapter: agent}
+	pipes.Context = ctx
+	pipes.Stdin = json.NewEncoder(stdin)
+	pipes.Frames = frames
+	pipes.AppendEvent = j.append
+	s := session{pipes: pipes, adapter: agent}
 	err = s.run(commands)
 	cancel()
 	stdin.Close()

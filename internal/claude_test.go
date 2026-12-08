@@ -5,6 +5,8 @@ import (
 	"encoding/json"
 	"path/filepath"
 	"testing"
+
+	"github.com/ca-lee-b/towline/internal/adapters"
 )
 
 // A retry after reconnect must not write a second prompt or permission decision.
@@ -15,28 +17,36 @@ func TestClaudeTurnAndPermissionRetry(t *testing.T) {
 	}
 	defer j.file.Close()
 	var writes bytes.Buffer
-	pipes := &agentIO{stdin: json.NewEncoder(&writes), log: j}
-	a := &claudeAdapter{agentIO: pipes, thread: "thread", pending: map[string]bool{}}
-	s := session{agentIO: pipes, adapter: a}
-	twice := func(c command) {
+	pipes := &adapters.IO{Stdin: json.NewEncoder(&writes), AppendEvent: j.append}
+	a, _, err := adapters.New("claude", pipes)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := session{pipes: pipes, adapter: a}
+	twice := func(c command) any {
 		t.Helper()
 		writes.Reset()
-		if r := s.execute(c); r.Error != nil || writes.Len() == 0 {
-			t.Fatalf("%s: %+v", c.Op, r)
+		first := s.execute(c)
+		if first.Error != nil || writes.Len() == 0 {
+			t.Fatalf("%s: %+v", c.Op, first)
 		}
 		writes.Reset()
 		if r := s.execute(c); r.Error != nil || writes.Len() != 0 {
 			t.Fatalf("%s retry: %+v", c.Op, r)
 		}
+		return *first.Result
 	}
-	twice(command{ID: "send", Op: "send", Text: "hello"})
-	turn := a.turn
+	result := twice(command{ID: "send", Op: "send", Text: "hello"}).(map[string]any)
+	thread, turn := result["threadId"], result["turnId"]
+	if thread == "" || turn == "" || thread == nil || turn == nil {
+		t.Fatalf("missing session IDs: %v", result)
+	}
 	if r := s.execute(command{ID: "shutdown", Op: "prepare_shutdown"}); r.Error == nil || *r.Error != "busy" {
 		t.Fatalf("shutdown: %+v", r)
 	}
 	emit := func(raw string) {
 		t.Helper()
-		if err := a.event(incoming{raw: json.RawMessage(raw)}); err != nil {
+		if err := a.Event(adapters.Frame{Raw: json.RawMessage(raw)}); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -44,8 +54,8 @@ func TestClaudeTurnAndPermissionRetry(t *testing.T) {
 	twice(command{ID: "deny", Op: "respond", RequestID: json.RawMessage(`"tool"`), Result: json.RawMessage(`{"behavior":"deny","message":"skip"}`)})
 	emit(`{"type":"assistant","message":{"content":[{"type":"text","text":"done"}]}}`)
 	emit(`{"type":"result","subtype":"success","result":"done"}`)
-	if a.turn != "" || len(a.pending) != 0 {
-		t.Fatal("turn remained active")
+	if r := s.execute(command{ID: "shutdown", Op: "prepare_shutdown"}); r.Error != nil || *r.Result != "ready_to_stop" {
+		t.Fatalf("shutdown after result: %+v", r)
 	}
 	for i, kind := range []string{"control_request", "assistant", "result"} {
 		raw, err := j.read(i + 1)
@@ -58,7 +68,7 @@ func TestClaudeTurnAndPermissionRetry(t *testing.T) {
 				Message                 struct{ Type string }
 			}
 		}
-		if json.Unmarshal(raw, &rec) != nil || rec.Event.Agent != "claude" || rec.Event.Message.Type != kind || rec.Event.ThreadID != "thread" || rec.Event.TurnID != turn {
+		if json.Unmarshal(raw, &rec) != nil || rec.Event.Agent != "claude" || rec.Event.Message.Type != kind || rec.Event.ThreadID != thread || rec.Event.TurnID != turn {
 			t.Fatalf("record %d: %s", i+1, raw)
 		}
 	}

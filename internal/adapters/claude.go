@@ -1,4 +1,4 @@
-package towline
+package adapters
 
 import (
 	"encoding/json"
@@ -10,7 +10,7 @@ import (
 )
 
 type claudeAdapter struct {
-	*agentIO
+	*IO
 	thread, turn      string
 	pending           map[string]bool
 	stopping          bool
@@ -19,18 +19,18 @@ type claudeAdapter struct {
 	models            []modelOption
 }
 
-func newClaudeAdapter(pipes *agentIO) (adapter, []string, error) {
+func newClaudeAdapter(pipes *IO) (Adapter, []string, error) {
 	id, err := uuid.NewRandom()
 	if err != nil {
 		return nil, nil, err
 	}
 	thread := id.String()
 	args := []string{"-p", "--verbose", "--input-format", "stream-json", "--output-format", "stream-json", "--permission-prompt-tool", "stdio", "--session-id", thread}
-	return &claudeAdapter{agentIO: pipes, thread: thread, pending: make(map[string]bool)}, args, nil
+	return &claudeAdapter{IO: pipes, thread: thread, pending: make(map[string]bool)}, args, nil
 }
 
-func (*claudeAdapter) initialize() error { return nil }
-func (*claudeAdapter) operations() []string {
+func (*claudeAdapter) Initialize() error { return nil }
+func (*claudeAdapter) Operations() []string {
 	return []string{"send", "interrupt", "respond", "list_models", "get_model_settings", "set_model_settings"}
 }
 
@@ -45,22 +45,22 @@ type claudeFrame struct {
 	}
 }
 
-func (s *claudeAdapter) decode(in incoming) (claudeFrame, error) {
+func (s *claudeAdapter) decode(in Frame) (claudeFrame, error) {
 	var f claudeFrame
-	if in.err != nil {
-		return f, in.err
+	if in.Err != nil {
+		return f, in.Err
 	}
-	if err := json.Unmarshal(in.raw, &f); err != nil {
+	if err := json.Unmarshal(in.Raw, &f); err != nil {
 		return f, err
 	}
 	if f.Type == "control_response" {
 		return f, nil
 	}
-	event, err := json.Marshal(object{"agent": "claude", "threadId": s.thread, "turnId": s.turn, "message": in.raw})
+	event, err := json.Marshal(object{"agent": "claude", "threadId": s.thread, "turnId": s.turn, "message": in.Raw})
 	if err != nil {
 		return f, err
 	}
-	if err := s.log.append(event); err != nil {
+	if err := s.AppendEvent(event); err != nil {
 		return f, err
 	}
 	switch f.Type {
@@ -77,12 +77,12 @@ func (s *claudeAdapter) decode(in incoming) (claudeFrame, error) {
 	return f, nil
 }
 
-func (s *claudeAdapter) event(in incoming) error {
+func (s *claudeAdapter) Event(in Frame) error {
 	_, err := s.decode(in)
 	return err
 }
 
-func (s *claudeAdapter) handle(c command) (any, error) {
+func (s *claudeAdapter) Handle(c Command) (any, error) {
 	switch c.Op {
 	case "list_models":
 		return s.listModels()
@@ -174,9 +174,9 @@ func (s *claudeAdapter) control(request object) (json.RawMessage, error) {
 	}
 	for {
 		select {
-		case <-s.ctx.Done():
-			return nil, s.ctx.Err()
-		case in := <-s.stdout:
+		case <-s.Context.Done():
+			return nil, s.Context.Err()
+		case in := <-s.Frames:
 			f, err := s.decode(in)
 			if err != nil {
 				s.fatal = err
