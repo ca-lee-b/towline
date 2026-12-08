@@ -2,7 +2,7 @@ import React, { useEffect, useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
 import {
   ArrowUp,
-  Cable,
+  X,
   GitPullRequest,
   KeyRound,
   LoaderCircle,
@@ -12,6 +12,8 @@ import {
 import { Button } from "./ui/button";
 import { Input } from "./ui/input";
 import { Textarea } from "./ui/textarea";
+import Markdown from "react-markdown";
+import remarkGfm from "remark-gfm";
 import "./style.css";
 
 function App() {
@@ -128,22 +130,8 @@ function App() {
   }
   return (
     <div className="flex h-dvh flex-col">
-      <header className="flex items-center justify-between border-b border-stone-200 px-6 py-4">
-        <span className="flex items-center gap-2 font-semibold">
-          <Cable size={21} /> Towline{" "}
-          <span className="ml-2 border-l border-stone-300 pl-3 text-sm font-normal text-stone-500">
-            Codex workspace
-          </span>
-        </span>
-        {stage === "chat" && (
-          <Button variant="outline" onClick={() => setShow(!show)}>
-            <GitPullRequest />
-            {show ? "Chat" : "Changes"}
-          </Button>
-        )}
-      </header>
       {error && (
-        <p role="alert" className="mx-auto max-w-xl p-3 text-sm text-red-700">
+        <p role="alert" className="mx-auto max-w-xl p-3 text-sm text-black">
           {error}
         </p>
       )}
@@ -156,7 +144,7 @@ function App() {
           <h1 className="text-3xl font-semibold tracking-tight">
             Connect your workspace
           </h1>
-          <p className="text-sm text-stone-600">
+          <p className="text-sm text-neutral-600">
             Run Codex in a fresh E2B sandbox.
           </p>
           {[
@@ -179,143 +167,161 @@ function App() {
             )}
           </Button>
         </form>
-      ) : show ? (
-        <main className="mx-auto w-full max-w-4xl overflow-auto p-6">
-          <h1 className="mb-6 text-2xl font-semibold">Workspace changes</h1>
-          {patch ? (
-            patch
-              .split(/^(?=diff --git )/m)
-              .filter(Boolean)
-              .map((file, i) => (
-                <details
-                  open
-                  key={i}
-                  className="mb-3 rounded-lg border border-stone-200 bg-white"
-                >
-                  <summary className="cursor-pointer p-3 font-mono text-sm">
-                    {file.split("\n")[0]}
-                  </summary>
-                  <pre className="overflow-auto border-t border-stone-200 p-3 text-xs">
-                    {file
-                      .split("\n")
-                      .slice(1)
-                      .map((line, i) => (
-                        <div
-                          key={i}
-                          className={
-                            line.startsWith("+")
-                              ? "bg-green-50 text-green-900"
-                              : line.startsWith("-")
-                                ? "bg-red-50 text-red-900"
-                                : ""
-                          }
-                        >
-                          {line || " "}
-                        </div>
-                      ))}
-                  </pre>
-                </details>
-              ))
-          ) : (
-            <p>No changes yet.</p>
-          )}
-        </main>
       ) : (
-        <main
-          className={
-            "mx-auto flex min-h-0 w-full max-w-3xl flex-1 flex-col px-5 " +
-            (!rows.length ? "justify-center" : "")
-          }
-        >
-          <section
-            aria-label="Conversation"
-            className={rows.length ? "min-h-0 flex-1 overflow-auto py-8" : ""}
+        <div className="relative flex min-h-0 flex-1">
+          <main
+            className={
+              "mx-auto flex min-h-0 min-w-0 w-full max-w-3xl flex-1 flex-col px-5 " +
+              (!rows.length ? "justify-center" : "")
+            }
           >
-            {rows.map((r) => (
-              <article className="mb-6" key={r.id}>
-                <h2 className="mb-2 text-xs font-semibold text-stone-500">
-                  {r.role}
-                </h2>
-                <p className="whitespace-pre-wrap break-words">{r.text}</p>
-              </article>
-            ))}
-            {busy && (
-              <p
-                role="status"
-                className="flex items-center gap-2 text-sm text-stone-500"
-              >
-                <LoaderCircle size={15} className="animate-spin" />
-                {busy}
-              </p>
+            <section
+              aria-label="Conversation"
+              className={rows.length ? "min-h-0 flex-1 overflow-auto py-8" : ""}
+            >
+              {rows.map((r) => (
+                <article className="mb-6" key={r.id}>
+                  <h2 className="mb-2 text-xs font-semibold text-neutral-500">
+                    {r.role}
+                  </h2>
+                  <div className="prose prose-neutral max-w-none overflow-x-auto break-words prose-headings:text-black prose-p:text-black prose-pre:bg-neutral-100 prose-pre:text-black">
+                    <Markdown remarkPlugins={[remarkGfm]} skipHtml>
+                      {r.text}
+                    </Markdown>
+                  </div>
+                </article>
+              ))}
+              {busy && (
+                <p
+                  role="status"
+                  className="flex items-center gap-2 text-sm text-neutral-500"
+                >
+                  <LoaderCircle size={15} className="animate-spin" />
+                  {busy}
+                </p>
+              )}
+              <div ref={bottom} />
+            </section>
+            {!rows.length && (
+              <h1 className="mb-6 flex items-center justify-center gap-3 text-3xl font-semibold tracking-tight">
+                <SquareTerminal /> What shall we build?
+              </h1>
             )}
-            <div ref={bottom} />
-          </section>
-          {!rows.length && (
-            <h1 className="mb-6 flex items-center justify-center gap-3 text-3xl font-semibold tracking-tight">
-              <SquareTerminal /> What shall we build?
-            </h1>
-          )}
-          <form
-            onSubmit={submit}
-            className="mb-6 rounded-xl border border-stone-300 bg-white p-3 shadow-sm"
-          >
-            <Textarea
-              aria-label="Message Codex"
-              placeholder="Ask Codex to build something…"
-              className="resize-none border-0 shadow-none"
-              value={draft}
-              onChange={(e) => setDraft(e.target.value)}
-              onKeyDown={(e) => {
-                if (
-                  e.key === "Enter" &&
-                  !e.shiftKey &&
-                  !e.nativeEvent.isComposing
-                ) {
-                  e.preventDefault();
-                  e.currentTarget.form.requestSubmit();
-                }
-              }}
-            />
-            <div className="mt-2 flex items-center justify-between">
-              <select
-                aria-label="Model"
-                className="max-w-3/4 rounded px-2 py-1 text-sm"
-                value={model}
-                disabled={!!busy || changing}
-                onChange={(e) => {
-                  setChanging(true);
-                  command("set_model_settings", {
-                    model: e.target.value || null,
-                  });
+            <form
+              onSubmit={submit}
+              className="mb-6 rounded-xl border border-neutral-300 bg-white p-3 shadow-sm"
+            >
+              <Textarea
+                aria-label="Message Codex"
+                placeholder="Ask Codex to build something…"
+                className="resize-none border-0 shadow-none"
+                value={draft}
+                onChange={(e) => setDraft(e.target.value)}
+                onKeyDown={(e) => {
+                  if (
+                    e.key === "Enter" &&
+                    !e.shiftKey &&
+                    !e.nativeEvent.isComposing
+                  ) {
+                    e.preventDefault();
+                    e.currentTarget.form.requestSubmit();
+                  }
                 }}
-              >
-                <option value="">Default model</option>
-                {models.map((m) => (
-                  <option key={m.id} value={m.id}>
-                    {m.name}
-                  </option>
-                ))}
-              </select>
-              {busy ? (
+              />
+              <div className="mt-2 flex items-center justify-between">
+                <select
+                  aria-label="Model"
+                  className="max-w-3/4 rounded px-2 py-1 text-sm"
+                  value={model}
+                  disabled={!!busy || changing}
+                  onChange={(e) => {
+                    setChanging(true);
+                    command("set_model_settings", {
+                      model: e.target.value || null,
+                    });
+                  }}
+                >
+                  <option value="">Default model</option>
+                  {models.map((m) => (
+                    <option key={m.id} value={m.id}>
+                      {m.name}
+                    </option>
+                  ))}
+                </select>
                 <Button
                   type="button"
-                  aria-label="Stop response"
-                  disabled={!turn}
-                  onClick={() => command("interrupt", { turnId: turn })}
+                  variant="outline"
+                  className="ml-auto mr-2 md:hidden"
+                  aria-expanded={show}
+                  aria-controls="changes"
+                  onClick={() => setShow(true)}
                 >
-                  <Square />
+                  <GitPullRequest />
+                  Changes
                 </Button>
-              ) : (
-                <Button
-                  aria-label="Send message"
-                  disabled={!draft.trim() || changing}
-                >
-                  <ArrowUp />
-                </Button>
-              )}
-            </div>
-          </form>
-        </main>
+                {busy ? (
+                  <Button
+                    type="button"
+                    aria-label="Stop response"
+                    disabled={!turn}
+                    onClick={() => command("interrupt", { turnId: turn })}
+                  >
+                    <Square />
+                  </Button>
+                ) : (
+                  <Button
+                    aria-label="Send message"
+                    disabled={!draft.trim() || changing}
+                  >
+                    <ArrowUp />
+                  </Button>
+                )}
+              </div>
+            </form>
+          </main>
+          <aside
+            id="changes"
+            aria-label="Workspace changes"
+            className={`absolute inset-y-0 right-0 z-10 w-[min(90vw,26rem)] shrink-0 overflow-auto border-l border-neutral-200 bg-white p-5 md:static md:block md:w-1/3 md:max-w-lg ${show ? "block" : "hidden"}`}
+          >
+            <Button
+              type="button"
+              variant="outline"
+              aria-label="Close changes"
+              className="float-right md:hidden"
+              onClick={() => setShow(false)}
+            >
+              <X />
+            </Button>
+            <h2 className="mb-5 text-base font-semibold">Changes</h2>
+            {patch ? (
+              patch
+                .split(/^(?=diff --git )/m)
+                .filter(Boolean)
+                .map((file, i) => (
+                  <details
+                    open
+                    key={i}
+                    className="mb-3 rounded-lg border border-neutral-200 bg-white"
+                  >
+                    <summary className="cursor-pointer p-3 font-mono text-sm">
+                      {file.split("\n")[0]}
+                    </summary>
+                    <pre className="overflow-auto border-t border-neutral-200 p-3 text-xs">
+                      {file
+                        .split("\n")
+                        .slice(1)
+                        .map((line, i) => (
+                          <div key={i}>{line || " "}</div>
+                        ))}
+                    </pre>
+                  </details>
+                ))
+            ) : (
+              <p>No changes yet.</p>
+            )}
+          </aside>
+        </div>
       )}
     </div>
   );
