@@ -28,6 +28,7 @@ import {
 } from "./ui/accordion";
 import { Label } from "./ui/label";
 import { Sheet, SheetTrigger, SheetContent, SheetTitle } from "./ui/sheet";
+import { recordActivity } from "./activity";
 import "./style.css";
 
 function Changes({ patch }) {
@@ -55,6 +56,59 @@ function Changes({ patch }) {
         </AccordionItem>
       ))}
     </Accordion>
+  );
+}
+
+function Activity({ row }) {
+  const streams = Object.entries(row.streams || {});
+  const summary =
+    row.summary ||
+    streams
+      .filter(([key]) => key.startsWith("item/reasoning/summaryTextDelta:"))
+      .map(([, value]) => value)
+      .join("\n\n");
+  const output =
+    row.details?.aggregatedOutput ??
+    streams
+      .filter(([key]) => !key.startsWith("item/reasoning/"))
+      .map(([, value]) => value)
+      .join("\n");
+  return (
+    <article className="mb-3 border-l border-neutral-200 pl-3">
+      <Accordion type="single" collapsible>
+        <AccordionItem value="event" className="border-0">
+          <AccordionTrigger className="py-1 text-left font-mono text-xs">
+            <span className="min-w-0 break-words">
+              {row.title}
+              {row.status && (
+                <span className="ml-2 text-neutral-500">{row.status}</span>
+              )}
+            </span>
+          </AccordionTrigger>
+          <AccordionContent>
+            <pre className="max-h-80 overflow-auto bg-neutral-50 p-3 text-xs">
+              {JSON.stringify(
+                { details: row.details, streams: row.streams },
+                null,
+                2,
+              )}
+            </pre>
+          </AccordionContent>
+        </AccordionItem>
+      </Accordion>
+      {summary && (
+        <div className="prose prose-sm prose-neutral max-w-none">
+          <Markdown remarkPlugins={[remarkGfm]} skipHtml>
+            {summary}
+          </Markdown>
+        </div>
+      )}
+      {output && (
+        <pre className="mt-1 max-h-48 overflow-auto bg-neutral-50 p-2 text-xs">
+          {output}
+        </pre>
+      )}
+    </article>
   );
 }
 
@@ -103,6 +157,9 @@ function App() {
       setModel(frame.result.model || "");
     if (request?.op === "send") setTurn(frame.result.turnId);
     const { method, params: p } = frame.event || {};
+    if (method && method !== "item/agentMessage/delta") {
+      update((old) => recordActivity(old, frame));
+    }
     if (
       method === "item/agentMessage/delta" ||
       (method === "item/completed" && p.item.type === "agentMessage")
@@ -225,18 +282,22 @@ function App() {
               aria-label="Conversation"
               className={rows.length ? "min-h-0 flex-1 overflow-auto py-8" : ""}
             >
-              {rows.map((r) => (
-                <article className="mb-6" key={r.id}>
-                  <h2 className="mb-2 text-xs font-semibold text-neutral-500">
-                    {r.role}
-                  </h2>
-                  <div className="prose prose-neutral max-w-none overflow-x-auto break-words prose-headings:text-black prose-p:text-black prose-pre:bg-neutral-100 prose-pre:text-black">
-                    <Markdown remarkPlugins={[remarkGfm]} skipHtml>
-                      {r.text}
-                    </Markdown>
-                  </div>
-                </article>
-              ))}
+              {rows.map((r) =>
+                r.role === "Activity" ? (
+                  <Activity key={r.id} row={r} />
+                ) : (
+                  <article className="mb-6" key={r.id}>
+                    <h2 className="mb-2 text-xs font-semibold text-neutral-500">
+                      {r.role}
+                    </h2>
+                    <div className="prose prose-neutral max-w-none overflow-x-auto break-words prose-headings:text-black prose-p:text-black prose-pre:bg-neutral-100 prose-pre:text-black">
+                      <Markdown remarkPlugins={[remarkGfm]} skipHtml>
+                        {r.text}
+                      </Markdown>
+                    </div>
+                  </article>
+                ),
+              )}
               {busy && (
                 <p
                   role="status"
