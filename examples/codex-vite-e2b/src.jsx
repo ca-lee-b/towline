@@ -116,7 +116,7 @@ function App() {
   const socket = useRef(),
     pending = useRef(new Map()),
     bottom = useRef();
-  const [stage, setStage] = useState("setup"),
+  const [stage, setStage] = useState("connecting"),
     [error, setError] = useState(""),
     [rows, update] = useState([]);
   const [busy, setBusy] = useState(""),
@@ -125,6 +125,15 @@ function App() {
   const [models, setModels] = useState([]),
     [model, setModel] = useState(""),
     [changing, setChanging] = useState(false);
+  const [missing, setMissing] = useState([]);
+  useEffect(() => {
+    connect();
+    return () => {
+      const ws = socket.current;
+      ws.onclose = null;
+      ws.close();
+    };
+  }, []);
   const [patch, setPatch] = useState("");
   useEffect(() => {
     bottom.current?.scrollIntoView({ block: "nearest" });
@@ -135,6 +144,12 @@ function App() {
     socket.current.send(JSON.stringify({ id, op, ...fields }));
   }
   function message(frame) {
+    if (Array.isArray(frame.missingKeys)) {
+      setMissing(frame.missingKeys);
+      if (frame.missingKeys.length) setStage("setup");
+      else socket.current.send("{}");
+      return;
+    }
     if (frame.ready) {
       setStage("chat");
       command("list_models");
@@ -187,17 +202,14 @@ function App() {
       command("diff");
     }
   }
-  function connect(e) {
-    e.preventDefault();
-    const values = Object.fromEntries(new FormData(e.currentTarget));
+  function connect() {
     setError("");
     setStage("connecting");
     const ws = new WebSocket("ws://" + location.host + "/session");
     socket.current = ws;
-    ws.onopen = () => ws.send(JSON.stringify(values));
     ws.onmessage = (e) => message(JSON.parse(e.data));
     ws.onclose = () => {
-      setStage("setup");
+      setStage("disconnected");
       setBusy("");
       setChanging(false);
       setTurn("");
@@ -232,9 +244,24 @@ function App() {
           {error}
         </p>
       )}
-      {stage !== "chat" ? (
+      {stage === "disconnected" ? (
+        <Button className="m-auto" onClick={connect}>
+          Reconnect
+        </Button>
+      ) : stage === "connecting" ? (
+        <p role="status" className="m-auto flex items-center gap-2">
+          <LoaderCircle className="animate-spin" />
+          Connecting to workspace…
+        </p>
+      ) : stage === "setup" ? (
         <form
-          onSubmit={connect}
+          onSubmit={(e) => {
+            e.preventDefault();
+            socket.current.send(
+              JSON.stringify(Object.fromEntries(new FormData(e.currentTarget))),
+            );
+            setStage("connecting");
+          }}
           className="m-auto grid w-full max-w-sm gap-5 p-5"
         >
           <KeyRound className="text-primary" />
@@ -247,28 +274,21 @@ function App() {
           {[
             ["e2b", "E2B API key"],
             ["codex", "OpenAI API key"],
-          ].map(([name, label]) => (
-            <div className="grid gap-2" key={name}>
-              <Label htmlFor={name}>{label}</Label>
-              <Input
-                id={name}
-                required
-                name={name}
-                type="password"
-                autoComplete="off"
-              />
-            </div>
-          ))}
-          <Button disabled={stage === "connecting"}>
-            {stage === "connecting" ? (
-              <>
-                <LoaderCircle className="animate-spin" />
-                Starting sandbox…
-              </>
-            ) : (
-              "Connect"
-            )}
-          </Button>
+          ]
+            .filter(([name]) => missing.includes(name))
+            .map(([name, label]) => (
+              <div className="grid gap-2" key={name}>
+                <Label htmlFor={name}>{label}</Label>
+                <Input
+                  id={name}
+                  required
+                  name={name}
+                  type="password"
+                  autoComplete="off"
+                />
+              </div>
+            ))}
+          <Button>Connect</Button>
         </form>
       ) : (
         <div className="relative flex min-h-0 flex-1">

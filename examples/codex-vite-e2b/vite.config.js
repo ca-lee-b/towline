@@ -1,24 +1,28 @@
-import { defineConfig } from "vite";
+import { defineConfig, loadEnv } from "vite";
 import tailwind from "@tailwindcss/vite";
 import { WebSocketServer } from "ws";
 import { Sandbox } from "e2b";
 import { readFile } from "node:fs/promises";
 
-async function session(socket) {
+async function session(socket, keys) {
   let box,
     relay,
     started = false;
   const send = (value) => {
     if (socket.readyState === 1) socket.send(JSON.stringify(value));
   };
+  send({ missingKeys: Object.keys(keys).filter((name) => !keys[name]) });
   socket.once("close", () => box?.kill().catch(() => {}));
   socket.on("message", async (raw) => {
     try {
       const message = JSON.parse(raw);
       if (!started) {
         started = true;
+        const e2b = keys.e2b || message.e2b?.trim();
+        const codex = keys.codex || message.codex?.trim();
+        if (!e2b || !codex) throw new Error("Both API keys are required.");
         box = await Sandbox.create({
-          apiKey: message.e2b,
+          apiKey: e2b,
           timeoutMs: 20 * 60 * 1000,
         });
         if (socket.readyState !== 1) {
@@ -31,7 +35,7 @@ async function session(socket) {
         );
         await box.files.write(
           "/home/user/.codex/auth.json",
-          JSON.stringify({ OPENAI_API_KEY: message.codex }),
+          JSON.stringify({ OPENAI_API_KEY: codex }),
         );
         await box.files.write(
           "/home/user/.codex/config.toml",
@@ -96,6 +100,14 @@ export default defineConfig({
     {
       name: "sandbox-chat",
       configureServer(server) {
+        const env = loadEnv(server.config.mode, server.config.envDir, [
+          "E2B_API_KEY",
+          "OPENAI_API_KEY",
+        ]);
+        const keys = {
+          e2b: env.E2B_API_KEY?.trim(),
+          codex: env.OPENAI_API_KEY?.trim(),
+        };
         const ws = new WebSocketServer({ noServer: true });
         server.httpServer.on("upgrade", (req, socket, head) => {
           if (req.url !== "/session") return;
@@ -104,7 +116,9 @@ export default defineConfig({
             !/^(localhost|127\.0\.0\.1)(:\d+)?$/.test(req.headers.host)
           )
             return socket.destroy();
-          ws.handleUpgrade(req, socket, head, session);
+          ws.handleUpgrade(req, socket, head, (client) =>
+            session(client, keys),
+          );
         });
       },
     },
