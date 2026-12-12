@@ -5,6 +5,7 @@ import {
   GitPullRequest,
   KeyRound,
   LoaderCircle,
+  Power,
   SquareTerminal,
   Square,
 } from "lucide-react";
@@ -30,6 +31,8 @@ import { Label } from "./ui/label";
 import { Sheet, SheetTrigger, SheetContent, SheetTitle } from "./ui/sheet";
 import { recordActivity } from "./activity";
 import "./style.css";
+
+const workspaceKey = "towline.workspace";
 
 function Changes({ patch }) {
   if (!patch)
@@ -114,6 +117,7 @@ function Activity({ row }) {
 
 function App() {
   const socket = useRef(),
+    recovering = useRef(false),
     pending = useRef(new Map()),
     bottom = useRef();
   const [stage, setStage] = useState("connecting"),
@@ -137,22 +141,21 @@ function App() {
   const [patch, setPatch] = useState("");
   useEffect(() => {
     bottom.current?.scrollIntoView({ block: "nearest" });
-  }, [rows, busy]);
+  }, [rows, busy, stage]);
   function command(op, fields = {}) {
     const id = crypto.randomUUID();
     pending.current.set(id, { op, ...fields });
     socket.current.send(JSON.stringify({ id, op, ...fields }));
   }
   function message(frame) {
-    if (Array.isArray(frame.missingKeys)) {
-      setMissing(frame.missingKeys);
-      if (frame.missingKeys.length) setStage("setup");
-      else socket.current.send("{}");
-      return;
-    }
     if (frame.ready) {
+      recovering.current = false;
       setStage("chat");
       command("list_models");
+      if (frame.resumed) {
+        command("get_model_settings");
+        command("diff");
+      }
       return;
     }
     const request = pending.current.get(frame.id);
@@ -164,14 +167,30 @@ function App() {
     if (request?.op === "set_model_settings") setChanging(false);
     if (frame.error) {
       setError(frame.error);
-      if (request?.op === "send") setBusy("");
+      if (request?.op === "send") {
+        setBusy("");
+        setDraft((draft) => draft || request.text);
+      }
       return;
     }
     if (request?.op === "list_models") setModels(frame.result);
-    if (request?.op === "set_model_settings")
+    if (
+      request?.op === "set_model_settings" ||
+      request?.op === "get_model_settings"
+    )
       setModel(frame.result.model || "");
     if (request?.op === "send") setTurn(frame.result.turnId);
     const { method, params: p } = frame.event || {};
+    if (method === "turn/started") {
+      setError("");
+      setTurn(p.turn.id);
+      setBusy("Thinking");
+    }
+    if (method === "item/completed" && p.item.type === "userMessage") {
+      const text = p.item.content.map((part) => part.text).join("");
+      update((old) => [...old, { id: p.item.id, role: "You", text }]);
+      return;
+    }
     if (method && method !== "item/agentMessage/delta") {
       update((old) => recordActivity(old, frame));
     }
@@ -199,7 +218,7 @@ function App() {
       setBusy("");
       setTurn("");
       if (p.turn.error) setError(p.turn.error.message);
-      command("diff");
+      if (!recovering.current) command("diff");
     }
   }
   function connect() {
@@ -207,16 +226,35 @@ function App() {
     setStage("connecting");
     const ws = new WebSocket("ws://" + location.host + "/session");
     socket.current = ws;
-    ws.onmessage = (e) => message(JSON.parse(e.data));
-    ws.onclose = () => {
-      setStage("disconnected");
+    let workspaceId;
+    ws.onmessage = (e) => {
+      const frame = JSON.parse(e.data);
+      if (Array.isArray(frame.missingKeys)) {
+        workspaceId = localStorage.getItem(workspaceKey);
+        if (workspaceId) {
+          recovering.current = true;
+          setStage("recovering");
+          ws.send(JSON.stringify({ resume: workspaceId }));
+        } else if (frame.missingKeys.length) {
+          setMissing(frame.missingKeys);
+          setStage("setup");
+        } else ws.send("{}");
+      } else if (frame.workspaceId) {
+        workspaceId = frame.workspaceId;
+        localStorage.setItem(workspaceKey, workspaceId);
+      } else message(frame);
+    };
+    ws.onclose = ({ code, reason }) => {
+      if (code === 4000 && localStorage.getItem(workspaceKey) === workspaceId)
+        localStorage.removeItem(workspaceKey);
+      setStage(code === 4000 ? "ended" : "disconnected");
       setBusy("");
       setChanging(false);
       setTurn("");
       setError(
         (old) =>
           old ||
-          "Session disconnected. Connect again to start a new workspace.",
+          reason || "Connection lost. Reconnect to resume your workspace.",
       );
     };
     setPatch("");
@@ -229,10 +267,6 @@ function App() {
     e.preventDefault();
     if (!draft.trim() || busy || changing) return;
     command("send", { text: draft });
-    update((old) => [
-      ...old,
-      { id: crypto.randomUUID(), role: "You", text: draft },
-    ]);
     setDraft("");
     setError("");
     setBusy("Thinking");
@@ -244,14 +278,16 @@ function App() {
           {error}
         </p>
       )}
-      {stage === "disconnected" ? (
+      {stage === "disconnected" || stage === "ended" ? (
         <Button className="m-auto" onClick={connect}>
-          Reconnect
+          {stage === "ended" ? "Start new workspace" : "Reconnect"}
         </Button>
-      ) : stage === "connecting" ? (
+      ) : stage === "connecting" || stage === "recovering" ? (
         <p role="status" className="m-auto flex items-center gap-2">
           <LoaderCircle className="animate-spin" />
-          Connecting to workspace…
+          {stage === "recovering"
+            ? "Restoring workspace…"
+            : "Connecting to workspace…"}
         </p>
       ) : stage === "setup" ? (
         <form
@@ -381,15 +417,28 @@ function App() {
                     ))}
                   </SelectContent>
                 </Select>
+                <Button
+                  type="button"
+                  variant="ghost"
+                  title="End workspace"
+                  className="ml-auto mr-2 max-md:size-9 max-md:p-0"
+                  onClick={() => {
+                    if (confirm("End this workspace and discard its files?"))
+                      command("end");
+                  }}
+                >
+                  <Power className="md:hidden" />
+                  <span className="max-md:sr-only">End workspace</span>
+                </Button>
                 <Sheet>
                   <SheetTrigger asChild>
                     <Button
                       type="button"
                       variant="outline"
-                      className="ml-auto mr-2 md:hidden"
+                      className="mr-2 max-sm:size-9 max-sm:p-0 md:hidden"
                     >
                       <GitPullRequest />
-                      Changes
+                      <span className="max-sm:sr-only">Changes</span>
                     </Button>
                   </SheetTrigger>
                   <SheetContent
