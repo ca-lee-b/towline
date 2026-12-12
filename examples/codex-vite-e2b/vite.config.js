@@ -3,29 +3,44 @@ import tailwind from "@tailwindcss/vite";
 import { WebSocketServer } from "ws";
 import { Sandbox } from "e2b";
 import { readFile } from "node:fs/promises";
+import { Workspace } from "./workspace.js";
 
-async function session(socket, keys) {
-  let box,
-    relay,
-    started = false;
+const workspaces = new Map();
+
+function end(workspace) {
+  if (!workspaces.delete(workspace.id)) return;
+  workspace.socket.close(4000, "Workspace ended.");
+  workspace.box?.kill().catch(() => {});
+}
+
+function session(socket, keys) {
+  let workspace;
   const send = (value) => {
     if (socket.readyState === 1) socket.send(JSON.stringify(value));
   };
   send({ missingKeys: Object.keys(keys).filter((name) => !keys[name]) });
-  socket.once("close", () => box?.kill().catch(() => {}));
   socket.on("message", async (raw) => {
     try {
       const message = JSON.parse(raw);
-      if (!started) {
-        started = true;
+      if (!workspace) {
+        if (message.resume) {
+          workspace = workspaces.get(message.resume);
+          if (!workspace) return socket.close(4000, "Workspace expired.");
+          await workspace.resume(socket);
+          return;
+        }
         const e2b = keys.e2b || message.e2b?.trim();
         const codex = keys.codex || message.codex?.trim();
         if (!e2b || !codex) throw new Error("Both API keys are required.");
-        box = await Sandbox.create({
+        workspace = new Workspace(socket);
+        workspaces.set(workspace.id, workspace);
+        send({ workspaceId: workspace.id });
+        const box = await Sandbox.create({
           apiKey: e2b,
           timeoutMs: 20 * 60 * 1000,
         });
-        if (socket.readyState !== 1) {
+        workspace.box = box;
+        if (!workspaces.has(workspace.id)) {
           await box.kill();
           return;
         }
@@ -50,7 +65,7 @@ async function session(socket, keys) {
           await readFile("relay.cjs", "utf8"),
         );
         let buffer = "";
-        relay = box.commands.run(
+        workspace.relay = box.commands.run(
           "chmod 700 /tmp/towline && exec node /tmp/controller/relay.cjs",
           {
             background: true,
@@ -62,20 +77,22 @@ async function session(socket, keys) {
               while ((end = buffer.indexOf("\n")) >= 0) {
                 const line = buffer.slice(0, end);
                 buffer = buffer.slice(end + 1);
-                if (line.trim() && socket.readyState === 1) socket.send(line);
+                if (line.trim()) workspace.forward(line);
               }
             },
           },
         );
-        (await relay)
+        (await workspace.relay)
           .wait()
           .catch(() => {})
-          .finally(() => socket.close());
+          .finally(() => end(workspace));
+      } else if (workspace.socket !== socket) {
+        return;
+      } else if (message.op === "end") {
+        end(workspace);
       } else if (message.op === "diff") {
         try {
-          const result = await box.commands.run(
-            "cd ~/workspace && git add -N -- . && git diff --no-ext-diff --no-color refs/tags/workspace-start --",
-          );
+          const result = await workspace.diff();
           send({ id: message.id, diff: result.stdout });
         } catch (error) {
           send({
@@ -84,11 +101,17 @@ async function session(socket, keys) {
           });
         }
       } else {
-        await (await relay).sendStdin(JSON.stringify(message) + "\n");
+        await workspace.command(message);
       }
     } catch (error) {
-      send({ error: String(error.message), id: undefined });
-      socket.close();
+      if (workspace && !workspace.ready) {
+        if (workspace.socket.readyState === 1)
+          workspace.socket.send(JSON.stringify({ error: error.message }));
+        end(workspace);
+      } else {
+        send({ error: error.message });
+        socket.close();
+      }
     }
   });
 }
